@@ -92,10 +92,15 @@ bool getUserPresentFlagValue() {
 }
 
 bool getUserVerifiedFlagValue() {
+#if AUTO_USER_VERIFIED
+    // Auto auth: user verification is always considered satisfied.
+    return true;
+#else
     if (paut.in_use != true) {
         paut.user_verified = false;
     }
     return paut.user_verified;
+#endif
 }
 
 int regenerate() {
@@ -300,9 +305,11 @@ int cbor_client_pin(const uint8_t *data, size_t len) {
     {
         uint64_t val_u = 0;
         CBOR_FIELD_GET_UINT(val_u, 1);
+#if !AUTO_USER_VERIFIED
         if (val_c <= 2 && val_c != val_u) {
             CBOR_ERROR(CTAP2_ERR_MISSING_PARAMETER);
         }
+#endif
         if (val_u < val_c) {
             CBOR_ERROR(CTAP2_ERR_INVALID_CBOR);
         }
@@ -732,6 +739,67 @@ int cbor_client_pin(const uint8_t *data, size_t len) {
         CBOR_CHECK(cbor_encode_byte_string(&mapEncoder, pinUvAuthToken_enc, 32 + poff));
         needs_power_cycle = false;
     }
+#if AUTO_USER_VERIFIED
+    else if (subcommand == 0x07) { // getUVRetries
+        CBOR_CHECK(cbor_encoder_create_map(&encoder, &mapEncoder, 1));
+        CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x05));
+        CBOR_CHECK(cbor_encode_uint(&mapEncoder, 8));
+    }
+    else if (subcommand == 0x06) { // getPinUvAuthTokenUsingUvWithPermissions
+        if (kax.present == false || kay.present == false || pinUvAuthProtocol == 0 || alg == 0) {
+            CBOR_ERROR(CTAP2_ERR_MISSING_PARAMETER);
+        }
+        if (pinUvAuthProtocol != 1 && pinUvAuthProtocol != 2) {
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        if (permissions == 0) {
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        if ((permissions & CTAP_PERMISSION_BE)) {
+            CBOR_ERROR(CTAP2_ERR_UNAUTHORIZED_PERMISSION);
+        }
+        if ((permissions & CTAP_PERMISSION_PCMR) && permissions != CTAP_PERMISSION_PCMR) {
+            CBOR_ERROR(CTAP2_ERR_UNAUTHORIZED_PERMISSION);
+        }
+        if (mbedtls_mpi_read_binary(&hkey.ctx.mbed_ecdh.Qp.X, kax.data, kax.len) != 0) {
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        if (mbedtls_mpi_read_binary(&hkey.ctx.mbed_ecdh.Qp.Y, kay.data, kay.len) != 0) {
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        uint8_t sharedSecret[64];
+        int ret = ecdh((uint8_t)pinUvAuthProtocol, &hkey.ctx.mbed_ecdh.Qp, sharedSecret);
+        if (ret != 0) {
+            mbedtls_platform_zeroize(sharedSecret, sizeof(sharedSecret));
+            CBOR_ERROR(CTAP1_ERR_INVALID_PARAMETER);
+        }
+        uint8_t poff = ((uint8_t)pinUvAuthProtocol - 1) * IV_SIZE;
+        uint8_t pinUvAuthToken_enc[32 + IV_SIZE], *pdata = NULL;
+        if (permissions & CTAP_PERMISSION_PCMR) {
+            ppaut.permissions = CTAP_PERMISSION_PCMR;
+            pdata = ppaut.data;
+        }
+        else {
+            resetPinUvAuthToken();
+            beginUsingPinUvAuthToken(true);
+            paut.permissions = (uint8_t)permissions;
+            if (rpId.present == true) {
+                mbedtls_sha256((uint8_t *) rpId.data, rpId.len, paut.rp_id_hash, 0);
+                paut.has_rp_id = true;
+            }
+            else {
+                paut.has_rp_id = false;
+            }
+            pdata = paut.data;
+        }
+        encrypt((uint8_t)pinUvAuthProtocol, sharedSecret, pdata, 32, pinUvAuthToken_enc);
+        mbedtls_platform_zeroize(sharedSecret, sizeof(sharedSecret));
+        CBOR_CHECK(cbor_encoder_create_map(&encoder, &mapEncoder, 1));
+        CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x02));
+        CBOR_CHECK(cbor_encode_byte_string(&mapEncoder, pinUvAuthToken_enc, 32 + poff));
+        needs_power_cycle = false;
+    }
+#endif
     else {
         CBOR_ERROR(CTAP2_ERR_UNSUPPORTED_OPTION);
     }

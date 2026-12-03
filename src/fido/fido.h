@@ -32,6 +32,7 @@
 #include "mbedtls/eddsa.h"
 #endif
 #include "hid/ctap_hid.h"
+#include "pico_keys_config.h"
 
 #define CTAP_PUBKEY_LEN (65)
 #define KEY_PATH_LEN (32)

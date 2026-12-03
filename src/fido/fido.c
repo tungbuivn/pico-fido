@@ -368,8 +368,37 @@ int scan_files_fido() {
     ef_keydev = search_by_fid(EF_KEY_DEV, NULL, SPECIFY_EF);
     ef_keydev_enc = search_by_fid(EF_KEY_DEV_ENC, NULL, SPECIFY_EF);
     ef_mkek = search_by_fid(EF_MKEK, NULL, SPECIFY_EF);
+    ef_certdev = search_by_fid(EF_EE_DEV, NULL, SPECIFY_EF);
+    ef_pin = search_by_fid(EF_PIN, NULL, SPECIFY_EF);
+#if AUTO_USER_VERIFIED
+    if (ef_pin && file_has_data(ef_pin)) {
+        delete_file(ef_pin);
+    }
+#endif
     if (ef_keydev) {
+#if AUTO_USER_VERIFIED
+        bool need_regen_keydev = (!file_has_data(ef_keydev) && !file_has_data(ef_keydev_enc));
+        if (!need_regen_keydev) {
+            uint8_t test_key[32] = {0};
+            if (!file_has_data(ef_keydev) ||
+                file_get_size(ef_keydev) != 33 ||
+                *file_get_data(ef_keydev) != 0x01 ||
+                load_keydev(test_key) != PICOKEY_OK) {
+                need_regen_keydev = true;
+            }
+            else {
+                memcpy(keydev_dec, test_key, sizeof(keydev_dec));
+                has_keydev_dec = true;
+            }
+            mbedtls_platform_zeroize(test_key, sizeof(test_key));
+        }
+        if (need_regen_keydev) {
+            if (ef_certdev && file_has_data(ef_certdev)) {
+                delete_file(ef_certdev);
+            }
+#else
         if (!file_has_data(ef_keydev) && !file_has_data(ef_keydev_enc)) {
+#endif
             printf("KEY DEVICE is empty. Generating SECP256R1 curve...");
             mbedtls_ecdsa_context ecdsa;
             mbedtls_ecdsa_init(&ecdsa);
@@ -388,6 +417,10 @@ int scan_files_fido() {
                 return ret != 0 ? ret : PICOKEY_EXEC_ERROR;
             }
             encrypt_keydev_f1(keydev);
+#if AUTO_USER_VERIFIED
+            memcpy(keydev_dec, keydev, sizeof(keydev_dec));
+            has_keydev_dec = true;
+#endif
             mbedtls_platform_zeroize(keydev, sizeof(keydev));
             mbedtls_ecdsa_free(&ecdsa);
             if (ret != PICOKEY_OK) {
@@ -399,7 +432,6 @@ int scan_files_fido() {
     else {
         printf("FATAL ERROR: KEY DEV not found in memory!\r\n");
     }
-    ef_certdev = search_by_fid(EF_EE_DEV, NULL, SPECIFY_EF);
     if (ef_certdev) {
         if (!file_has_data(ef_certdev)) {
             uint8_t cert[2048], outk[32];
@@ -493,6 +525,10 @@ void init_fido() {
 }
 
 bool wait_button_pressed() {
+#if AUTO_USER_PRESENT
+    // Auto auth: accept immediately, never wait for a physical button.
+    return false;
+#else
     uint32_t val = EV_PRESS_BUTTON;
 #if defined(PICO_PLATFORM) || defined(ESP_PLATFORM)
     queue_try_add(&card_to_usb_q, &val);
@@ -501,11 +537,16 @@ bool wait_button_pressed() {
     } while (val != EV_BUTTON_PRESSED && val != EV_BUTTON_TIMEOUT);
 #endif
     return val == EV_BUTTON_TIMEOUT;
+#endif
 }
 
 uint32_t user_present_time_limit = 0;
 
 bool check_user_presence() {
+#if AUTO_USER_PRESENT
+    // Auto auth: user presence is granted without a button press.
+    return true;
+#else
     if (user_present_time_limit == 0 || user_present_time_limit + TRANSPORT_TIME_LIMIT < board_millis()) {
         if (wait_button_pressed() == true) { //timeout
             return false;
@@ -513,6 +554,7 @@ bool check_user_presence() {
         //user_present_time_limit = board_millis();
     }
     return true;
+#endif
 }
 
 uint32_t get_sign_counter() {

@@ -300,17 +300,27 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
     }
 
     if (options.present) {
+#if AUTO_USER_VERIFIED
+        // Auto auth: user verification and user presence are always
+        // satisfied, so the uv/up options are accepted and ignored.
+        if (options.uv == ptrue) {
+            flags |= FIDO2_AUT_FLAG_UV;
+        }
+#else
         if (options.uv == ptrue) { //5.3
             CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
         }
         if (options.up != NULL) { //5.6
             CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
         }
+#endif
         //else if (options.up == NULL) //5.7
         //rup = ptrue;
     }
     if (pinUvAuthParam.present == false && options.uv == pfalse && file_has_data(ef_pin)) { //8.1
+#if !AUTO_USER_VERIFIED
         CBOR_ERROR(CTAP2_ERR_PUAT_REQUIRED);
+#endif
     }
     if (enterpriseAttestation > 0) {
         if (!(get_opts() & FIDO2_OPT_EA)) {
@@ -398,6 +408,12 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
             clearPinUvAuthTokenPermissionsExceptLbw();
         }
     }
+
+#if AUTO_USER_VERIFIED
+    // Auto auth: user verification is always satisfied and no PIN token is
+    // involved, so advertise UV even without pinUvAuthParam.
+    flags |= FIDO2_AUT_FLAG_UV;
+#endif
 
     const known_app_t *ka = find_app_by_rp_id_hash(rp_id_hash);
 

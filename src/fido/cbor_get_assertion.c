@@ -219,12 +219,16 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
                 if (check_user_presence() == false) {
                     CBOR_ERROR(CTAP2_ERR_OPERATION_DENIED);
                 }
+#if AUTO_USER_VERIFIED
+                // Auto auth: no PIN is needed, the request is accepted.
+#else
                 if (!file_has_data(ef_pin)) {
                     CBOR_ERROR(CTAP2_ERR_PIN_NOT_SET);
                 }
                 else {
                     CBOR_ERROR(CTAP2_ERR_PIN_AUTH_INVALID);
                 }
+#endif
             }
             else {
                 if (pinUvAuthProtocol == 0) {
@@ -236,6 +240,16 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
             }
         }
         if (options.present) {
+#if AUTO_USER_VERIFIED
+            // Auto auth: user verification is always satisfied, so the uv
+            // option is accepted and ignored.
+            if (options.uv == NULL || pinUvAuthParam.present == true) {
+                uv = false;
+            }
+            else {
+                uv = *options.uv;
+            }
+#else
             if (options.uv == ptrue) { //4.3
                 CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
             }
@@ -245,6 +259,7 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
             else {
                 uv = *options.uv;
             }
+#endif
             //if (options.up != NULL) { //4.5
             //    CBOR_ERROR(CTAP2_ERR_INVALID_OPTION);
             //}
@@ -278,6 +293,13 @@ int cbor_get_assertion(const uint8_t *data, size_t len, bool next) {
             flags |= FIDO2_AUT_FLAG_UV;
             // Check pinUvAuthToken permissions. See 6.2.2.4
         }
+#if AUTO_USER_VERIFIED
+        else {
+            // Auto auth: user verification is always satisfied and no PIN
+            // token is involved, so advertise UV even without pinUvAuthParam.
+            flags |= FIDO2_AUT_FLAG_UV;
+        }
+#endif
         if (extensions.present == true && extensions.hmac_secret == ptrue) {
             if (kax.present == false || kay.present == false || crv == 0 || alg == 0 ||
                 salt_enc.present == false || salt_auth.present == false) {
