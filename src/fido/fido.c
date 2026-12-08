@@ -296,7 +296,9 @@ int derive_key(const uint8_t *app_id, bool new_key, uint8_t *key_handle, int cur
     int r = 0;
     memset(outk, 0, sizeof(outk));
     if ((r = load_keydev(outk)) != PICOKEY_OK) {
+#if DEBUG_APDU
         printf("Error loading keydev: %d\n", r);
+#endif
         return r;
     }
     const mbedtls_md_info_t *md_info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA512);
@@ -399,7 +401,9 @@ int scan_files_fido() {
 #else
         if (!file_has_data(ef_keydev) && !file_has_data(ef_keydev_enc)) {
 #endif
+#if DEBUG_APDU
             printf("KEY DEVICE is empty. Generating SECP256R1 curve...");
+#endif
             mbedtls_ecdsa_context ecdsa;
             mbedtls_ecdsa_init(&ecdsa);
             uint8_t index = 0;
@@ -426,7 +430,9 @@ int scan_files_fido() {
             if (ret != PICOKEY_OK) {
                 return ret;
             }
+#if DEBUG_APDU
             printf(" done!\n");
+#endif
         }
     }
     else {
@@ -504,6 +510,22 @@ int scan_files_fido() {
     if (!file_has_data(ef_largeblob)) {
         file_put_data(ef_largeblob, (const uint8_t *) "\x80\x76\xbe\x8b\x52\x8d\x00\x75\xf7\xaa\xe9\x8d\x6f\xa5\x7a\x6d\x3c", 17);
     }
+
+#if NO_RESIDENT_CREDENTIAL
+    /* This build is authentication-only, so no discoverable credential can be
+       created any more. Erase any that an earlier firmware left behind, so the
+       token really holds no account information. */
+    for (uint16_t i = 0; i < MAX_RESIDENT_CREDENTIALS; i++) {
+        file_t *ef = search_dynamic_file((uint16_t) (EF_CRED + i));
+        if (file_has_data(ef)) {
+            delete_file(ef);
+        }
+        ef = search_dynamic_file((uint16_t) (EF_RP + i));
+        if (file_has_data(ef)) {
+            delete_file(ef);
+        }
+    }
+#endif
 
     low_flash_available();
     return PICOKEY_OK;

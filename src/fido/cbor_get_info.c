@@ -85,11 +85,11 @@ int cbor_get_info() {
     // Auto auth: advertise built-in UV ("uv": true) and omit "clientPin" /
     // "setMinPINLength" completely so Windows/browsers never prompt to create
     // or enter a PIN. Canonical CBOR key order: length first, then lex.
-    CBOR_CHECK(cbor_encoder_create_map(&mapEncoder, &arrayEncoder, 9));
+    CBOR_CHECK(cbor_encoder_create_map(&mapEncoder, &arrayEncoder, 10));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "ep"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, get_opts() & FIDO2_OPT_EA));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "rk"));
-    CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
+    CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, FIDO2_RESIDENT_KEY_SUPPORTED ? true : false));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "up"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "uv"));
@@ -100,17 +100,29 @@ int cbor_get_info() {
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "authnrCfg"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
+    /* Advertise PIN support so Windows lets the key be enrolled for sign-in.
+       The PIN is only used during enrolment; day-to-day the authenticator
+       answers getPinUvAuthTokenUsingUvWithPermissions (built-in UV) without any
+       real verification, i.e. it presents itself as a biometric key. */
+    CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "clientPin"));
+    CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "largeBlobs"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "pinUvAuthToken"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
     CBOR_CHECK(cbor_encoder_close_container(&mapEncoder, &arrayEncoder));
 #else
-    CBOR_CHECK(cbor_encoder_create_map(&mapEncoder, &arrayEncoder, 9));
+    /* Upstream always emits "clientPin". A present-but-false value means
+       "supported but not configured", which makes Windows/browsers offer to
+       *create* a PIN. Since this build must never use a PIN, omit the key
+       entirely when no PIN is stored: the authenticator then reports PIN as
+       unsupported and the host only requires user presence. */
+    bool pin_is_set = file_has_data(ef_pin);
+    CBOR_CHECK(cbor_encoder_create_map(&mapEncoder, &arrayEncoder, pin_is_set ? 9 : 8));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "ep"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, get_opts() & FIDO2_OPT_EA));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "rk"));
-    CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
+    CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, FIDO2_RESIDENT_KEY_SUPPORTED ? true : false));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "alwaysUv"));
     if (file_has_data(ef_pin) && (get_opts() & FIDO2_OPT_AUV || !getUserVerifiedFlagValue())) {
         CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
@@ -122,12 +134,9 @@ int cbor_get_info() {
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "authnrCfg"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
-    CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "clientPin"));
-    if (file_has_data(ef_pin)) {
+    if (pin_is_set) {
+        CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "clientPin"));
         CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));
-    }
-    else {
-        CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, false));
     }
     CBOR_CHECK(cbor_encode_text_stringz(&arrayEncoder, "largeBlobs"));
     CBOR_CHECK(cbor_encode_boolean(&arrayEncoder, true));

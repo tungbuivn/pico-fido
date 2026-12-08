@@ -180,6 +180,13 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
                 CBOR_ADVANCE(2);
             }
             CBOR_PARSE_MAP_END(_f1, 2);
+#if NO_RESIDENT_CREDENTIAL
+            /* This build is authentication-only: never keep account information
+               on the token. A platform that insists on a discoverable credential
+               gets a non-discoverable one instead, so nothing about the account
+               is written to flash. */
+            options.rk = pfalse;
+#endif
         }
         else if (val_u == 0x08) { // pinUvAuthParam
             CBOR_FIELD_GET_BYTES(pinUvAuthParam, 1);
@@ -648,11 +655,24 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
     CBOR_CHECK(cbor_encoder_create_map(&encoder, &mapEncoder, lparams));
 
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x01));
+#if FORCE_NO_ATTESTATION
+    /* Windows' security-key credential provider rejects the self-attestation
+       statement this build produces ("packed" without x5c) with
+       SEC_E_INCOMPLETE_CREDENTIALS. Try a plain "none" attestation instead. */
+    CBOR_CHECK(cbor_encode_text_stringz(&mapEncoder, "none"));
+#else
     CBOR_CHECK(cbor_encode_text_stringz(&mapEncoder, "packed"));
+#endif
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x02));
     CBOR_CHECK(cbor_encode_byte_string(&mapEncoder, aut_data, aut_data_len));
     CBOR_CHECK(cbor_encode_uint(&mapEncoder, 0x03));
 
+#if FORCE_NO_ATTESTATION
+    CBOR_CHECK(cbor_encoder_create_map(&mapEncoder, &mapEncoder2, 0));
+    (void) sig;
+    (void) olen;
+    (void) self_attestation;
+#else
     CBOR_CHECK(cbor_encoder_create_map(&mapEncoder, &mapEncoder2, self_attestation == false || is_nk ? 3 : 2));
     CBOR_CHECK(cbor_encode_text_stringz(&mapEncoder2, "alg"));
     CBOR_CHECK(cbor_encode_negative_int(&mapEncoder2, self_attestation || is_nk ? -alg : -FIDO2_ALG_ES256));
@@ -672,6 +692,7 @@ int cbor_make_credential(const uint8_t *data, size_t len) {
         CBOR_CHECK(cbor_encode_byte_string(&arrEncoder, file_get_data(ef_cert), file_get_size(ef_cert)));
         CBOR_CHECK(cbor_encoder_close_container(&mapEncoder2, &arrEncoder));
     }
+#endif
     CBOR_CHECK(cbor_encoder_close_container(&mapEncoder, &mapEncoder2));
 
     if (enterpriseAttestation == 2) {
